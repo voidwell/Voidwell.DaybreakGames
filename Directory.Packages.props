@@ -1,8 +1,13 @@
 <Project>
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <!-- Lets the PackageVersion entries below also raise packages that only come in transitively. -->
+    <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
   </PropertyGroup>
   <ItemGroup>
+    <!-- Pinned above the 10.0.2 that Microsoft.IdentityModel.Tokens pulls in, which has a known vulnerability
+         (GHSA-jhxf-6qff-p2jg). Remove once the IdentityModel packages depend on a fixed version. -->
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <PackageVersion Include="AsyncKeyedLock" Version="8.1.2" />
     <PackageVersion Include="DaybreakGames.Census" Version="10.5.0" />
     <PackageVersion Include="EFCore.NamingConventions" Version="10.0.1" />
