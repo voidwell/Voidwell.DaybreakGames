@@ -1,10 +1,21 @@
 name: Dependabot auto-merge
 
-# Turns on auto-merge for every Dependabot PR, major updates included. GitHub then squash-merges the PR once the checks the
-# main ruleset requires (build and docker) pass, and leaves it open if they fail. Merging doesn't release anything: releases
-# only run on version tags.
+# Approves every Dependabot PR and turns on auto-merge for it, major updates included. GitHub then
+# squash-merges the PR once the checks the main branch ruleset requires pass, and leaves it open if
+# any fail. Merging doesn't release anything: releases only run on version tags.
+#
+# It starts when a Build & Test run for a PR is requested, rather than on `pull_request`, so it
+# doesn't appear as a (skipped) check on every other PR. `workflow_run` workflows run from the copy
+# on the default branch, and nothing from the PR is checked out or run here. If the Build & Test
+# workflow is renamed, update `workflows:` below.
+#
+# Needs "Allow auto-merge" in the repository settings, and "Allow GitHub Actions to create and
+# approve pull requests" (Settings > Actions > General) for the approval.
 
-on: pull_request
+on:
+  workflow_run:
+    workflows: ["Build & Test"]
+    types: [requested]
 
 permissions:
   contents: write
@@ -13,10 +24,41 @@ permissions:
 jobs:
   auto-merge:
     runs-on: ubuntu-latest
-    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.actor.login == 'dependabot[bot]'
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      REPO: ${{ github.repository }}
+      SHA: ${{ github.event.workflow_run.head_sha }}
     steps:
+      - name: Find the Dependabot PR
+        id: pr
+        run: |
+          # The open PR, opened by Dependabot, whose head is the commit being built.
+          number=$(gh api "repos/$REPO/commits/$SHA/pulls" \
+            --jq '[.[] | select(.state == "open" and .user.login == "dependabot[bot]")][0].number // empty')
+          if [ -z "$number" ]; then
+            echo "No open Dependabot PR has $SHA as its head; nothing to do."
+          fi
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+
       - name: Enable auto-merge
-        run: gh pr merge --auto --squash "$PR_URL"
+        if: steps.pr.outputs.number != ''
         env:
-          PR_URL: ${{ github.event.pull_request.html_url }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR: ${{ steps.pr.outputs.number }}
+        run: gh pr merge --auto --squash "$PR" --repo "$REPO"
+
+      # After auto-merge, so a repository that doesn't allow Actions to approve PRs still merges.
+      - name: Approve
+        if: steps.pr.outputs.number != ''
+        env:
+          PR: ${{ steps.pr.outputs.number }}
+        run: |
+          approved=$(gh api "repos/$REPO/pulls/$PR/reviews" \
+            --jq '[.[] | select(.state == "APPROVED" and .user.login == "github-actions[bot]" and .commit_id == env.SHA)] | length')
+          if [ "$approved" -gt 0 ]; then
+            echo "Already approved at $SHA."
+            exit 0
+          fi
+          gh pr review --approve "$PR" --repo "$REPO" --body "Approved automatically: Dependabot update."
